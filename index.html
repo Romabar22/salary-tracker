@@ -25,9 +25,17 @@
     border-radius: 10px; padding: 10px 12px; margin-bottom: 14px;
     font-size: 13px; display: flex; justify-content: space-between; gap: 10px; align-items: center;
   }
-  .install-banner button {
-    background: none; border: none; color: #084298; font-size: 18px; cursor: pointer; padding: 0 4px;
+  .install-banner button { background: none; border: none; color: #084298; font-size: 18px; cursor: pointer; padding: 0 4px; }
+  .summary-bar { display: flex; gap: 8px; margin-bottom: 14px; }
+  .summary-cell {
+    flex: 1; min-width: 0; background: white; border-radius: 10px; padding: 9px 10px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.06);
   }
+  .summary-cell .label {
+    font-size: 10px; text-transform: uppercase; color: #8e8e93;
+    letter-spacing: 0.3px; margin-bottom: 3px; line-height: 1.2;
+  }
+  .summary-cell .value { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; padding-bottom: 4px; }
   .tab { padding: 8px 14px; border-radius: 8px; border: none; background: #e5e5ea; cursor: pointer; font-size: 14px; white-space: nowrap; }
   .tab.active { background: #007aff; color: white; }
@@ -77,6 +85,7 @@
   .payment-row input.amount { width: 100px; }
   .payment-row input.note { flex: 1; min-width: 120px; }
   .payment-row .btn-del { font-size: 20px; padding: 0 8px; }
+  input.money { font-variant-numeric: tabular-nums; }
   @media (max-width: 500px) {
     .row { flex-wrap: wrap; }
     .row label { flex: 0 0 100%; margin-bottom: 2px; }
@@ -98,6 +107,18 @@ function monthLabel(m) { const [y,mo] = m.split('-').map(Number); return MONTH_N
 function shiftMonth(m, delta) { const [y,mo] = m.split('-').map(Number); const d = new Date(y, mo-1+delta, 1); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0'); }
 function uid() { return Math.random().toString(36).slice(2,10) + Date.now().toString(36).slice(-4); }
 function fmt(n) { return Math.round(n).toLocaleString('ru-RU') + ' ₽'; }
+function fmtInput(n) {
+  if (n === null || n === undefined || n === '') return '';
+  const num = Number(n);
+  if (isNaN(num)) return '';
+  return Math.round(num).toLocaleString('ru-RU');
+}
+function parseMoney(v) {
+  if (v === null || v === undefined) return 0;
+  const s = String(v).replace(/\s/g, '').replace(',', '.');
+  const n = parseFloat(s);
+  return isNaN(n) ? 0 : n;
+}
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 let state = null;
@@ -207,6 +228,44 @@ function renderBreakdown(alloc, isOpen, toggleKey) {
   return `<div class="breakdown"><button class="breakdown-toggle" type="button" data-action="toggle-breakdown" data-key="${toggleKey}"><span>Из чего состоит итог</span><span>${isOpen ? '▾' : '▸'}</span></button>${isOpen ? `<div class="breakdown-body">${items.join('')}</div>` : ''}</div>`;
 }
 
+function computeTotals() {
+  let empNet = 0, tenNet = 0;
+  state.employees.forEach(emp => {
+    const a = allocateEmployee(emp, state.month);
+    empNet += Object.values(a.remaining).reduce((s,v)=>s+v,0) - a.credit;
+  });
+  state.tenants.forEach(t => {
+    const a = allocateTenant(t, state.month);
+    tenNet += Object.values(a.remaining).reduce((s,v)=>s+v,0) - a.credit;
+  });
+  return { empNet, tenNet, total: tenNet - empNet };
+}
+function renderSummaryBar() {
+  const { empNet, tenNet, total } = computeTotals();
+  let empLabel, empCls, empVal;
+  if (empNet > 0.5) { empLabel = 'Долг сотрудникам'; empCls = 'neg'; empVal = fmt(empNet); }
+  else if (empNet < -0.5) { empLabel = 'Аванс сотрудникам'; empCls = 'pos'; empVal = fmt(-empNet); }
+  else { empLabel = 'Сотрудники'; empCls = ''; empVal = '0 ₽'; }
+
+  let tenLabel, tenCls, tenVal;
+  if (tenNet > 0.5) { tenLabel = 'Долг жильцов'; tenCls = 'pos'; tenVal = fmt(tenNet); }
+  else if (tenNet < -0.5) { tenLabel = 'Переплата жильцов'; tenCls = 'neg'; tenVal = fmt(-tenNet); }
+  else { tenLabel = 'Жильцы'; tenCls = ''; tenVal = '0 ₽'; }
+
+  let totLabel, totCls, totVal;
+  if (total > 0.5) { totLabel = 'Баланс: мне должны'; totCls = 'pos'; totVal = fmt(total); }
+  else if (total < -0.5) { totLabel = 'Баланс: я должен'; totCls = 'neg'; totVal = fmt(-total); }
+  else { totLabel = 'Общий баланс'; totCls = ''; totVal = '0 ₽'; }
+
+  return `<div class="summary-cell"><div class="label">${empLabel}</div><div class="value ${empCls}">${empVal}</div></div>
+    <div class="summary-cell"><div class="label">${tenLabel}</div><div class="value ${tenCls}">${tenVal}</div></div>
+    <div class="summary-cell"><div class="label">${totLabel}</div><div class="value ${totCls}">${totVal}</div></div>`;
+}
+function updateSummaryBar() {
+  const el = document.getElementById('summary-bar');
+  if (el) el.innerHTML = renderSummaryBar();
+}
+
 function renderTabs() {
   const tabs = [['employees','Сотрудники'],['payments','Выплаты'],['rent','Аренда'],['rentPayments','Оплаты']];
   return `<div class="tabs">${tabs.map(([k,label]) => `<button class="tab ${state.tab===k?'active':''}" data-action="tab" data-tab="${k}">${label}</button>`).join('')}</div>`;
@@ -226,9 +285,9 @@ function renderEmployeesTab() {
     const salaryValue = emp.salaries[state.month] !== undefined ? emp.salaries[state.month] : getValueByMonth(emp.salaries, state.month);
     html += `<div class="card" data-emp="${emp.id}">
       <div class="card-header"><input class="name" type="text" value="${escapeHtml(emp.name)}" data-action="emp-name" data-id="${emp.id}" placeholder="Имя"><button class="btn-del" data-action="del-emp" data-id="${emp.id}">Удалить</button></div>
-      <div class="row"><label>Оклад за ${monthLabel(state.month)}</label><input type="number" value="${salaryValue}" data-action="emp-salary" data-id="${emp.id}" min="0" step="100" inputmode="numeric"></div>
+      <div class="row"><label>Оклад за ${monthLabel(state.month)}</label><input class="money" type="text" inputmode="decimal" value="${fmtInput(salaryValue)}" data-action="emp-salary" data-id="${emp.id}"></div>
       <div class="section-title">Премии</div>
-      <div class="tx-list">${emp.bonuses.filter(b => b.month === state.month).map(b => `<div class="tx-item"><input class="amount" type="number" value="${b.amount}" data-action="emp-bonus-amount" data-id="${emp.id}" data-tx="${b.id}" min="0" step="100" inputmode="numeric"><input class="note" type="text" value="${escapeHtml(b.note||'')}" data-action="emp-bonus-note" data-id="${emp.id}" data-tx="${b.id}" placeholder="примечание"><button class="btn-del" data-action="del-emp-bonus" data-id="${emp.id}" data-tx="${b.id}">×</button></div>`).join('')}</div>
+      <div class="tx-list">${emp.bonuses.filter(b => b.month === state.month).map(b => `<div class="tx-item"><input class="amount money" type="text" inputmode="decimal" value="${fmtInput(b.amount)}" data-action="emp-bonus-amount" data-id="${emp.id}" data-tx="${b.id}"><input class="note" type="text" value="${escapeHtml(b.note||'')}" data-action="emp-bonus-note" data-id="${emp.id}" data-tx="${b.id}" placeholder="примечание"><button class="btn-del" data-action="del-emp-bonus" data-id="${emp.id}" data-tx="${b.id}">×</button></div>`).join('')}</div>
       <button class="add-btn" data-action="add-emp-bonus" data-id="${emp.id}">+ Премия</button>
       <div class="summary">${summaryHtml(accrued, allocated, remaining, 'Зачтено')}</div>
       <div class="badge-slot">${renderEmployeeBadge(alloc)}</div>
@@ -250,8 +309,8 @@ function renderRentTab() {
     const utilValue = t.utilitiesByMonth[state.month] !== undefined ? t.utilitiesByMonth[state.month] : getValueByMonth(t.utilitiesByMonth, state.month);
     html += `<div class="card" data-tenant="${t.id}">
       <div class="card-header"><input class="name" type="text" value="${escapeHtml(t.name)}" data-action="tenant-name" data-id="${t.id}" placeholder="Название / имя жильца"><button class="btn-del" data-action="del-tenant" data-id="${t.id}">Удалить</button></div>
-      <div class="row"><label>Аренда за ${monthLabel(state.month)}</label><input type="number" value="${rentValue}" data-action="tenant-rent" data-id="${t.id}" min="0" step="100" inputmode="numeric"></div>
-      <div class="row"><label>Коммуналка за ${monthLabel(state.month)}</label><input type="number" value="${utilValue}" data-action="tenant-util" data-id="${t.id}" min="0" step="100" inputmode="numeric"></div>
+      <div class="row"><label>Аренда за ${monthLabel(state.month)}</label><input class="money" type="text" inputmode="decimal" value="${fmtInput(rentValue)}" data-action="tenant-rent" data-id="${t.id}"></div>
+      <div class="row"><label>Коммуналка за ${monthLabel(state.month)}</label><input class="money" type="text" inputmode="decimal" value="${fmtInput(utilValue)}" data-action="tenant-util" data-id="${t.id}"></div>
       <div class="summary">${summaryHtml(accrued, allocated, remaining, 'Оплачено')}</div>
       <div class="badge-slot">${renderTenantBadge(alloc)}</div>
       <div class="breakdown-slot">${renderBreakdown(alloc, t.breakdownOpen, 'ten:' + t.id)}</div>
@@ -268,7 +327,7 @@ function renderPaymentsTab() {
   const payments = getAllEmployeePayments();
   if (!payments.length) html += `<div class="empty">Пока нет выплат. Нажмите «Добавить выплату».</div>`;
   payments.forEach(p => {
-    html += `<div class="payment-row"><input type="date" value="${p.date}" data-action="pay-date" data-emp="${p.employeeId}" data-tx="${p.id}"><select data-action="pay-emp" data-tx="${p.id}">${state.employees.map(e => `<option value="${e.id}" ${e.id===p.employeeId?'selected':''}>${escapeHtml(e.name)}</option>`).join('')}</select><input class="amount" type="number" value="${p.amount}" data-action="pay-amount" data-emp="${p.employeeId}" data-tx="${p.id}" min="0" step="100" inputmode="numeric"><input class="note" type="text" value="${escapeHtml(p.note||'')}" data-action="pay-note" data-emp="${p.employeeId}" data-tx="${p.id}" placeholder="примечание"><button class="btn-del" data-action="del-pay" data-emp="${p.employeeId}" data-tx="${p.id}">×</button></div>`;
+    html += `<div class="payment-row"><input type="date" value="${p.date}" data-action="pay-date" data-emp="${p.employeeId}" data-tx="${p.id}"><select data-action="pay-emp" data-tx="${p.id}">${state.employees.map(e => `<option value="${e.id}" ${e.id===p.employeeId?'selected':''}>${escapeHtml(e.name)}</option>`).join('')}</select><input class="amount money" type="text" inputmode="decimal" value="${fmtInput(p.amount)}" data-action="pay-amount" data-emp="${p.employeeId}" data-tx="${p.id}"><input class="note" type="text" value="${escapeHtml(p.note||'')}" data-action="pay-note" data-emp="${p.employeeId}" data-tx="${p.id}" placeholder="примечание"><button class="btn-del" data-action="del-pay" data-emp="${p.employeeId}" data-tx="${p.id}">×</button></div>`;
   });
   return html;
 }
@@ -278,7 +337,7 @@ function renderRentPaymentsTab() {
   const payments = getAllTenantPayments();
   if (!payments.length) html += `<div class="empty">Пока нет оплат. Нажмите «Добавить оплату».</div>`;
   payments.forEach(p => {
-    html += `<div class="payment-row"><input type="date" value="${p.date}" data-action="rent-pay-date" data-ten="${p.tenantId}" data-tx="${p.id}"><select data-action="rent-pay-ten" data-tx="${p.id}">${state.tenants.map(t => `<option value="${t.id}" ${t.id===p.tenantId?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}</select><input class="amount" type="number" value="${p.amount}" data-action="rent-pay-amount" data-ten="${p.tenantId}" data-tx="${p.id}" min="0" step="100" inputmode="numeric"><input class="note" type="text" value="${escapeHtml(p.note||'')}" data-action="rent-pay-note" data-ten="${p.tenantId}" data-tx="${p.id}" placeholder="примечание"><button class="btn-del" data-action="del-rent-pay" data-ten="${p.tenantId}" data-tx="${p.id}">×</button></div>`;
+    html += `<div class="payment-row"><input type="date" value="${p.date}" data-action="rent-pay-date" data-ten="${p.tenantId}" data-tx="${p.id}"><select data-action="rent-pay-ten" data-tx="${p.id}">${state.tenants.map(t => `<option value="${t.id}" ${t.id===p.tenantId?'selected':''}>${escapeHtml(t.name)}</option>`).join('')}</select><input class="amount money" type="text" inputmode="decimal" value="${fmtInput(p.amount)}" data-action="rent-pay-amount" data-ten="${p.tenantId}" data-tx="${p.id}"><input class="note" type="text" value="${escapeHtml(p.note||'')}" data-action="rent-pay-note" data-ten="${p.tenantId}" data-tx="${p.id}" placeholder="примечание"><button class="btn-del" data-action="del-rent-pay" data-ten="${p.tenantId}" data-tx="${p.id}">×</button></div>`;
   });
   return html;
 }
@@ -295,7 +354,7 @@ function render() {
   const hintDismissed = localStorage.getItem('install-hint-dismissed') === '1';
   const banner = (!isStandalone && !hintDismissed) ? `<div class="install-banner"><span>Совет: нажмите «Поделиться» → «На экран “Домой”», чтобы открывать как приложение.</span><button data-action="dismiss-hint">×</button></div>` : '';
 
-  app.innerHTML = `<h1>Учёт зарплат и аренды</h1>${banner}${renderTabs()}${content}<div class="note">Выплаты распределяются автоматически по месяцам (сначала старый долг). Данные хранятся на устройстве и работают офлайн.</div><div style="text-align:center"><button class="reset" data-action="reset-all">Сбросить все данные</button></div>`;
+  app.innerHTML = `<h1>Учёт зарплат и аренды</h1>${banner}<div id="summary-bar" class="summary-bar">${renderSummaryBar()}</div>${renderTabs()}${content}<div class="note">Выплаты распределяются автоматически по месяцам (сначала старый долг). Данные хранятся на устройстве и работают офлайн.</div><div style="text-align:center"><button class="reset" data-action="reset-all">Сбросить все данные</button></div>`;
 }
 
 function updateEmployeeCard(empId) {
@@ -304,6 +363,7 @@ function updateEmployeeCard(empId) {
   const s = card.querySelector('.summary'); if (s) s.innerHTML = summaryHtml(ma?ma.amount:0, alloc.allocated[state.month]||0, alloc.remaining[state.month]||0, 'Зачтено');
   const b = card.querySelector('.badge-slot'); if (b) b.innerHTML = renderEmployeeBadge(alloc);
   const bd = card.querySelector('.breakdown-slot'); if (bd) bd.innerHTML = renderBreakdown(alloc, emp.breakdownOpen, 'emp:'+emp.id);
+  updateSummaryBar();
 }
 function updateTenantCard(tenantId) {
   const t = state.tenants.find(x => x.id === tenantId); const card = document.querySelector(`[data-tenant="${tenantId}"]`); if (!t || !card) return;
@@ -311,6 +371,7 @@ function updateTenantCard(tenantId) {
   const s = card.querySelector('.summary'); if (s) s.innerHTML = summaryHtml(ma?ma.amount:0, alloc.allocated[state.month]||0, alloc.remaining[state.month]||0, 'Оплачено');
   const b = card.querySelector('.badge-slot'); if (b) b.innerHTML = renderTenantBadge(alloc);
   const bd = card.querySelector('.breakdown-slot'); if (bd) bd.innerHTML = renderBreakdown(alloc, t.breakdownOpen, 'ten:'+t.id);
+  updateSummaryBar();
 }
 
 document.addEventListener('click', e => {
@@ -344,17 +405,17 @@ document.addEventListener('input', e => {
   const { id, tx, emp, ten } = el.dataset;
   switch(action) {
     case 'emp-name': { const o = state.employees.find(x=>x.id===id); if (o) { o.name = el.value; save(); } break; }
-    case 'emp-salary': { const o = state.employees.find(x=>x.id===id); if (o) { o.salaries[state.month] = Number(el.value)||0; save(); updateEmployeeCard(id); } break; }
-    case 'emp-bonus-amount': { const o = state.employees.find(x=>x.id===id); const b = o?.bonuses.find(x=>x.id===tx); if (b) { b.amount = Number(el.value)||0; save(); updateEmployeeCard(id); } break; }
+    case 'emp-salary': { const o = state.employees.find(x=>x.id===id); if (o) { o.salaries[state.month] = parseMoney(el.value); save(); updateEmployeeCard(id); } break; }
+    case 'emp-bonus-amount': { const o = state.employees.find(x=>x.id===id); const b = o?.bonuses.find(x=>x.id===tx); if (b) { b.amount = parseMoney(el.value); save(); updateEmployeeCard(id); } break; }
     case 'emp-bonus-note': { const o = state.employees.find(x=>x.id===id); const b = o?.bonuses.find(x=>x.id===tx); if (b) { b.note = el.value; save(); } break; }
     case 'tenant-name': { const o = state.tenants.find(x=>x.id===id); if (o) { o.name = el.value; save(); } break; }
-    case 'tenant-rent': { const o = state.tenants.find(x=>x.id===id); if (o) { o.rentByMonth[state.month] = Number(el.value)||0; save(); updateTenantCard(id); } break; }
-    case 'tenant-util': { const o = state.tenants.find(x=>x.id===id); if (o) { o.utilitiesByMonth[state.month] = Number(el.value)||0; save(); updateTenantCard(id); } break; }
-    case 'pay-date': { const o = state.employees.find(x=>x.id===emp); const p = o?.payments.find(x=>x.id===tx); if (p) { p.date = el.value; save(); } break; }
-    case 'pay-amount': { const o = state.employees.find(x=>x.id===emp); const p = o?.payments.find(x=>x.id===tx); if (p) { p.amount = Number(el.value)||0; save(); } break; }
+    case 'tenant-rent': { const o = state.tenants.find(x=>x.id===id); if (o) { o.rentByMonth[state.month] = parseMoney(el.value); save(); updateTenantCard(id); } break; }
+    case 'tenant-util': { const o = state.tenants.find(x=>x.id===id); if (o) { o.utilitiesByMonth[state.month] = parseMoney(el.value); save(); updateTenantCard(id); } break; }
+    case 'pay-date': { const o = state.employees.find(x=>x.id===emp); const p = o?.payments.find(x=>x.id===tx); if (p) { p.date = el.value; save(); updateSummaryBar(); } break; }
+    case 'pay-amount': { const o = state.employees.find(x=>x.id===emp); const p = o?.payments.find(x=>x.id===tx); if (p) { p.amount = parseMoney(el.value); save(); updateSummaryBar(); } break; }
     case 'pay-note': { const o = state.employees.find(x=>x.id===emp); const p = o?.payments.find(x=>x.id===tx); if (p) { p.note = el.value; save(); } break; }
-    case 'rent-pay-date': { const o = state.tenants.find(x=>x.id===ten); const p = o?.payments.find(x=>x.id===tx); if (p) { p.date = el.value; save(); } break; }
-    case 'rent-pay-amount': { const o = state.tenants.find(x=>x.id===ten); const p = o?.payments.find(x=>x.id===tx); if (p) { p.amount = Number(el.value)||0; save(); } break; }
+    case 'rent-pay-date': { const o = state.tenants.find(x=>x.id===ten); const p = o?.payments.find(x=>x.id===tx); if (p) { p.date = el.value; save(); updateSummaryBar(); } break; }
+    case 'rent-pay-amount': { const o = state.tenants.find(x=>x.id===ten); const p = o?.payments.find(x=>x.id===tx); if (p) { p.amount = parseMoney(el.value); save(); updateSummaryBar(); } break; }
     case 'rent-pay-note': { const o = state.tenants.find(x=>x.id===ten); const p = o?.payments.find(x=>x.id===tx); if (p) { p.note = el.value; save(); } break; }
   }
 });
@@ -376,9 +437,22 @@ document.addEventListener('change', e => {
   }
 });
 
+// Форматирование сумм: при фокусе убираем пробелы, при уходе — форматируем
+document.addEventListener('focusin', e => {
+  const el = e.target;
+  if (el && el.classList && el.classList.contains('money')) {
+    el.value = el.value.replace(/\s/g, '');
+  }
+});
+document.addEventListener('focusout', e => {
+  const el = e.target;
+  if (el && el.classList && el.classList.contains('money')) {
+    el.value = fmtInput(parseMoney(el.value));
+  }
+});
+
 render();
 
-// Регистрация Service Worker для офлайна
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
