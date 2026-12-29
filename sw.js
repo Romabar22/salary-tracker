@@ -1,4 +1,4 @@
-const CACHE = 'salary-tracker-v5';
+const CACHE = 'salary-tracker-v6';
 const ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 
 self.addEventListener('install', e => {
