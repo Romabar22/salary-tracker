@@ -252,28 +252,56 @@ function renderBreakdown(alloc, isOpen, toggleKey) {
 }
 
 function computeTotals() {
-  let empNet = 0, tenNet = 0;
+  let empOwe = 0;
+  let empAdvance = 0;
+  let tenOwe = 0;
+  let tenAdvance = 0;
+
   state.employees.forEach(emp => {
     const a = allocateEmployee(emp, state.month);
-    empNet += Object.values(a.remaining).reduce((s,v)=>s+v,0) - a.credit;
+    const net = Object.values(a.remaining).reduce((s, v) => s + v, 0) - a.credit;
+    if (net > 0.5) empOwe += net;
+    else if (net < -0.5) empAdvance += -net;
   });
+
   state.tenants.forEach(t => {
     const a = allocateTenant(t, state.month);
-    tenNet += Object.values(a.remaining).reduce((s,v)=>s+v,0) - a.credit;
+    const net = Object.values(a.remaining).reduce((s, v) => s + v, 0) - a.credit;
+    if (net > 0.5) tenOwe += net;
+    else if (net < -0.5) tenAdvance += -net;
   });
-  return { empNet, tenNet, total: tenNet - empNet };
+
+  const total = (tenOwe + empAdvance) - (empOwe + tenAdvance);
+
+  return { empOwe, empAdvance, tenOwe, tenAdvance, total };
 }
+
 function renderSummaryBar() {
-  const { empNet, tenNet, total } = computeTotals();
+  const { empOwe, empAdvance, tenOwe, tenAdvance, total } = computeTotals();
+
   let empLabel, empCls, empVal;
-  if (empNet > 0.5) { empLabel = 'Долг сотрудникам'; empCls = 'neg'; empVal = fmt(empNet); }
-  else if (empNet < -0.5) { empLabel = 'Аванс сотрудникам'; empCls = 'pos'; empVal = fmt(-empNet); }
-  else { empLabel = 'Сотрудники'; empCls = ''; empVal = '0 ₽'; }
+  if (empOwe > 0.5 && empAdvance > 0.5) {
+    empLabel = 'Сотрудники: долг/аванс'; empCls = 'neg';
+    empVal = `${fmt(empOwe)} / ${fmt(empAdvance)}`;
+  } else if (empOwe > 0.5) {
+    empLabel = 'Я должен сотрудникам'; empCls = 'neg'; empVal = fmt(empOwe);
+  } else if (empAdvance > 0.5) {
+    empLabel = 'Аванс сотрудникам'; empCls = 'pos'; empVal = fmt(empAdvance);
+  } else {
+    empLabel = 'Сотрудники'; empCls = ''; empVal = '0 ₽';
+  }
 
   let tenLabel, tenCls, tenVal;
-  if (tenNet > 0.5) { tenLabel = 'Долг жильцов'; tenCls = 'pos'; tenVal = fmt(tenNet); }
-  else if (tenNet < -0.5) { tenLabel = 'Переплата жильцов'; tenCls = 'neg'; tenVal = fmt(-tenNet); }
-  else { tenLabel = 'Жильцы'; tenCls = ''; tenVal = '0 ₽'; }
+  if (tenOwe > 0.5 && tenAdvance > 0.5) {
+    tenLabel = 'Жильцы: долг/переплата'; tenCls = 'neg';
+    tenVal = `${fmt(tenOwe)} / ${fmt(tenAdvance)}`;
+  } else if (tenOwe > 0.5) {
+    tenLabel = 'Жильцы должны мне'; tenCls = 'pos'; tenVal = fmt(tenOwe);
+  } else if (tenAdvance > 0.5) {
+    tenLabel = 'Переплата жильцов'; tenCls = 'neg'; tenVal = fmt(tenAdvance);
+  } else {
+    tenLabel = 'Жильцы'; tenCls = ''; tenVal = '0 ₽';
+  }
 
   let totLabel, totCls, totVal;
   if (total > 0.5) { totLabel = 'Баланс: мне должны'; totCls = 'pos'; totVal = fmt(total); }
