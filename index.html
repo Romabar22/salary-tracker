@@ -86,6 +86,28 @@
   .payment-row input.note { flex: 1; min-width: 120px; }
   .payment-row .btn-del { font-size: 20px; padding: 0 8px; }
   input.money { font-variant-numeric: tabular-nums; }
+  .backup-card { background: white; border-radius: 12px; padding: 14px; margin-top: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .backup-title { font-size: 13px; font-weight: 600; color: #6e6e73; margin-bottom: 8px; }
+  .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .backup-btn { border: none; padding: 9px 14px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+  .backup-btn.primary { background: #007aff; color: white; }
+  .backup-btn.secondary { background: #e5e5ea; color: #1d1d1f; }
+  .backup-status { font-size: 13px; margin-top: 8px; min-height: 18px; }
+  .backup-status.ok { color: #0a7a2f; }
+  .backup-status.err { color: #c00; }
+  .textarea-modal {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.5);
+    display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 1000;
+  }
+  .textarea-box {
+    background: white; border-radius: 12px; padding: 16px; width: 100%; max-width: 600px;
+    max-height: 85vh; display: flex; flex-direction: column; gap: 10px;
+  }
+  .textarea-box textarea {
+    width: 100%; min-height: 220px; flex: 1; padding: 10px; border-radius: 8px;
+    border: 1px solid #c7c7cc; font-size: 13px; font-family: monospace; resize: vertical;
+  }
+  .textarea-box .actions { display: flex; gap: 8px; justify-content: flex-end; }
   @media (max-width: 500px) {
     .row { flex-wrap: wrap; }
     .row label { flex: 0 0 100%; margin-bottom: 2px; }
@@ -95,6 +117,7 @@
 </head>
 <body>
 <div id="app"></div>
+<input type="file" id="import-file" accept=".json,application/json" style="display:none">
 
 <script>
 const STORAGE_KEY = 'salary-rent-tracker-v1';
@@ -342,6 +365,131 @@ function renderRentPaymentsTab() {
   return html;
 }
 
+function renderBackupCard() {
+  return `<div class="backup-card">
+    <div class="backup-title">💾 Резервная копия</div>
+    <div class="backup-actions">
+      <button class="backup-btn primary" data-action="backup-download">Скачать файл</button>
+      <button class="backup-btn secondary" data-action="backup-copy">Копировать текст</button>
+      <button class="backup-btn secondary" data-action="backup-import">Импорт</button>
+    </div>
+    <div id="backup-status" class="backup-status"></div>
+  </div>`;
+}
+
+function setBackupStatus(text, cls) {
+  const el = document.getElementById('backup-status');
+  if (el) { el.textContent = text; el.className = 'backup-status ' + (cls || ''); }
+}
+
+function exportData() {
+  const payload = {
+    app: 'salary-rent-tracker',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    state
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+function downloadBackup() {
+  const text = exportData();
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const now = new Date();
+  const stamp = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+  a.download = `salary-tracker-backup-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setBackupStatus('Файл скачан. Сохраните его в надёжном месте.', 'ok');
+}
+
+function copyBackup() {
+  const text = exportData();
+  const done = () => setBackupStatus('Текст скопирован. Вставьте его в заметки или мессенджер.', 'ok');
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done).catch(() => showTextModal(text, true));
+  } else {
+    showTextModal(text, true);
+  }
+}
+
+function showTextModal(initialText, readonly) {
+  const existing = document.getElementById('backup-modal');
+  if (existing) existing.remove();
+  const modal = document.createElement('div');
+  modal.id = 'backup-modal';
+  modal.className = 'textarea-modal';
+  modal.innerHTML = `<div class="textarea-box">
+    <div style="font-weight:600">${readonly ? 'Текст резервной копии' : 'Вставьте текст резервной копии'}</div>
+    <textarea id="backup-textarea" ${readonly ? 'readonly' : ''}>${escapeHtml(initialText || '')}</textarea>
+    <div class="actions">
+      <button class="backup-btn secondary" data-action="modal-close">Закрыть</button>
+      ${readonly ? '' : '<button class="backup-btn primary" data-action="modal-apply">Импортировать</button>'}
+    </div>
+  </div>`;
+  document.body.appendChild(modal);
+}
+
+function validateAndApplyImport(data) {
+  let obj = data;
+  if (typeof obj === 'string') obj = JSON.parse(obj);
+  if (!obj || typeof obj !== 'object') throw new Error('Неверный формат файла');
+  const incoming = obj.state ? obj.state : obj;
+  if (!incoming || typeof incoming !== 'object') throw new Error('В файле нет данных');
+  if (!Array.isArray(incoming.employees) || !Array.isArray(incoming.tenants)) {
+    throw new Error('Файл не похож на резервную копию');
+  }
+  if (!confirm('Импорт заменит текущие данные. Продолжить?')) return;
+  state = {
+    employees: incoming.employees || [],
+    tenants: incoming.tenants || [],
+    tab: state.tab || 'employees',
+    month: incoming.month || state.month || currentMonthStr()
+  };
+  state.employees.forEach(e => {
+    e.salaries = e.salaries || {}; e.bonuses = e.bonuses || [];
+    e.payments = (e.payments || []).map(p => ({ id: p.id || uid(), date: p.date || (p.month ? p.month+'-15' : todayStr()), amount: Number(p.amount)||0, note: p.note||'' }));
+    e.breakdownOpen = !!e.breakdownOpen;
+  });
+  state.tenants.forEach(t => {
+    t.rentByMonth = t.rentByMonth || {}; t.utilitiesByMonth = t.utilitiesByMonth || {};
+    t.payments = (t.payments || []).map(p => ({ id: p.id || uid(), date: p.date || (p.month ? p.month+'-15' : todayStr()), amount: Number(p.amount)||0, note: p.note||'' }));
+    t.breakdownOpen = !!t.breakdownOpen;
+  });
+  save();
+  render();
+  setBackupStatus('Данные импортированы.', 'ok');
+}
+
+function handleImportFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      validateAndApplyImport(reader.result);
+    } catch (err) {
+      setBackupStatus('Ошибка импорта: ' + err.message, 'err');
+    }
+  };
+  reader.onerror = () => setBackupStatus('Не удалось прочитать файл.', 'err');
+  reader.readAsText(file);
+}
+
+function openImportDialog() {
+  const choice = confirm('Импортировать из файла?\n\nOK — выбрать файл\nОтмена — вставить текст вручную');
+  if (choice) {
+    const input = document.getElementById('import-file');
+    input.value = '';
+    input.click();
+  } else {
+    showTextModal('', false);
+  }
+}
+
 function render() {
   const app = document.getElementById('app');
   let content = '';
@@ -354,7 +502,7 @@ function render() {
   const hintDismissed = localStorage.getItem('install-hint-dismissed') === '1';
   const banner = (!isStandalone && !hintDismissed) ? `<div class="install-banner"><span>Совет: нажмите «Поделиться» → «На экран “Домой”», чтобы открывать как приложение.</span><button data-action="dismiss-hint">×</button></div>` : '';
 
-  app.innerHTML = `<h1>Учёт зарплат и аренды</h1>${banner}<div id="summary-bar" class="summary-bar">${renderSummaryBar()}</div>${renderTabs()}${content}<div class="note">Выплаты распределяются автоматически по месяцам (сначала старый долг). Данные хранятся на устройстве и работают офлайн.</div><div style="text-align:center"><button class="reset" data-action="reset-all">Сбросить все данные</button></div>`;
+  app.innerHTML = `<h1>Учёт зарплат и аренды</h1>${banner}<div id="summary-bar" class="summary-bar">${renderSummaryBar()}</div>${renderTabs()}${content}${renderBackupCard()}<div class="note">Выплаты распределяются автоматически по месяцам (сначала старый долг). Данные хранятся на устройстве и работают офлайн.</div><div style="text-align:center"><button class="reset" data-action="reset-all">Сбросить все данные</button></div>`;
 }
 
 function updateEmployeeCard(empId) {
@@ -379,6 +527,20 @@ document.addEventListener('click', e => {
   const { action, id, tx, emp, ten, key } = target.dataset;
   switch(action) {
     case 'dismiss-hint': localStorage.setItem('install-hint-dismissed','1'); render(); break;
+    case 'backup-download': downloadBackup(); break;
+    case 'backup-copy': copyBackup(); break;
+    case 'backup-import': openImportDialog(); break;
+    case 'modal-close': { const m = document.getElementById('backup-modal'); if (m) m.remove(); break; }
+    case 'modal-apply': {
+      const ta = document.getElementById('backup-textarea');
+      try {
+        validateAndApplyImport(ta ? ta.value : '');
+        const m = document.getElementById('backup-modal'); if (m) m.remove();
+      } catch (err) {
+        alert('Ошибка импорта: ' + err.message);
+      }
+      break;
+    }
     case 'tab': state.tab = target.dataset.tab; save(); render(); break;
     case 'prev-month': state.month = shiftMonth(state.month,-1); save(); render(); break;
     case 'next-month': state.month = shiftMonth(state.month,1); save(); render(); break;
@@ -437,7 +599,11 @@ document.addEventListener('change', e => {
   }
 });
 
-// Форматирование сумм: при фокусе убираем пробелы, при уходе — форматируем
+document.getElementById('import-file').addEventListener('change', e => {
+  const file = e.target.files && e.target.files[0];
+  if (file) handleImportFile(file);
+});
+
 document.addEventListener('focusin', e => {
   const el = e.target;
   if (el && el.classList && el.classList.contains('money')) {
